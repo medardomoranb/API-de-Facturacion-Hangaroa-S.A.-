@@ -29,25 +29,3 @@ La API contempla dos mecanismos según el origen de la llamada[cite: 9]:
      ```
 
 **Seguridad de credenciales:** Nunca expongas JWT, API Keys, contraseñas ni certificados `.p12` en código frontend público, repositorios ni logs de aplicación[cite: 9, 17].
-
-## 3. Visualizar la documentación con Scalar
-
-### Opción A: Página HTML estática con Scalar (ideal para publicar en GitHub Pages)
-
-Crea un archivo `index.html` junto a `openapi.yaml` (o apuntando a la URL raw de GitHub):
-
-```html
-<!doctype html>
-<html lang="es">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>API Facturación Electrónica — Hangaroa S.A.</title>
-  </head>
-  <body>
-    <script
-      id="api-reference"
-      data-url="./openapi.yaml"></script>
-    <script src="[https://cdn.jsdelivr.net/npm/@scalar/api-reference](https://cdn.jsdelivr.net/npm/@scalar/api-reference)"></script>
-  </body>
-</html>
