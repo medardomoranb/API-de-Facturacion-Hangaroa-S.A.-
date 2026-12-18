@@ -1,23 +1,42 @@
 openapi: 3.1.0
 info:
   title: API de Facturación Electrónica — Hangaroa S.A. (Multiempresa)
-  version: 0.2.0
+  version: 0.4.0
   description: |
-    Contrato REST para el sistema de facturación electrónica multiempresa (Hangaroa S.A., Ecuador),
-    integrado con los servicios del Servicio de Rentas Internas (SRI).
+    Contrato REST del sistema de facturación electrónica multiempresa (Hangaroa S.A., Ecuador)
+    integrado con el Servicio de Rentas Internas (SRI).
 
     ### Alcance y reglas clave
-    - **Comprobantes cubiertos (`A-01` a `A-06`):** Facturas, Liquidaciones de Compra, Notas de Crédito,
+    - **Comprobantes (`A-01` a `A-06`):** Facturas, Liquidaciones de Compra, Notas de Crédito,
       Notas de Débito, Guías de Remisión y Comprobantes de Retención.
-    - **Aislamiento multiempresa:** La empresa emisora se determina a partir de las credenciales
-      autenticadas (JWT). Una empresa suspendida no puede emitir comprobantes.
-    - **Recepción vs. Autorización:** Que el SRI reciba el comprobante no equivale a que esté autorizado.
-      El envío de correo al receptor se realiza únicamente tras obtener la autorización.
-    - **Autenticación (esta versión):** solo JWT (`BearerAuth`) para el portal web. El uso de API Keys
-      por empresa para integraciones externas (ERP, POS, e-commerce) queda fuera de alcance de esta
-      versión y se definirá en una iteración posterior.
-    - **Nota:** Los ejemplos JSON son ilustrativos. Los campos, catálogos y cálculos tributarios
-      definitivos deben ajustarse a la ficha técnica y esquemas XSD vigentes del SRI.
+    - **Autenticación:**
+      - Portal web: JWT (`BearerAuth`).
+      - Integraciones externas (ERP, POS, e-commerce): `X-API-Key` (`ApiKeyAuth`), asociada a una
+        empresa emisora. La empresa se determina a partir de la credencial.
+      - La API Key habilita emisión, receptores, catálogo (lectura), lectura de establecimientos y
+        puntos de emisión, y operaciones sobre documentos. No habilita administración de empresa,
+        usuarios, certificados ni API Keys.
+    - **Roles:** un usuario de empresa puede tener uno o más de `company_admin` y `operator`.
+      `platform_admin` no se combina con roles de empresa: o es usuario de plataforma (sin
+      `company_id`), o es usuario de una empresa (con `company_id`).
+    - **Aislamiento multiempresa:** la empresa emisora se determina por la credencial. Una empresa
+      suspendida no puede emitir.
+    - **Emisión asíncrona:** las solicitudes de emisión responden `202 Accepted` y se procesan en
+      segundo plano (validación XSD, firma, envío al SRI y consulta de autorización). Un
+      comprobante recibido por el SRI no está autorizado. El correo al receptor se envía solo
+      tras la autorización.
+    - **Versiones SRI objetivo:** Ficha Técnica 2.34. Esquemas XML: `factura`, `notaCredito`,
+      `notaDebito`, `guiaRemision` y `liquidacionCompra` versión 1.1.0; `comprobanteRetencion`
+      versión 2.0.0. Se contemplan `codigoAuxiliar`, `placa` cuando aplique, hasta 6 decimales en
+      cantidad/precio unitario, y `infoAdicional` con el RUC del proveedor tecnológico cuando
+      aplique.
+    - **Fechas:** las fechas tributarias (`issue_date`, `reference_document.issue_date` y filtros
+      `from_date`/`to_date`) usan `dd/MM/yyyy`, formato del SRI. Las marcas de tiempo técnicas
+      (`created_at`, `authorization_date`, `checked_at`, `sent_at`) usan ISO 8601.
+    - **Productos:** catálogo de autocompletado para el portal web; no es un sistema de ventas ni
+      de inventario.
+    - **Nota:** los ejemplos JSON son ilustrativos; los campos, catálogos y cálculos definitivos
+      se toman de la Ficha Técnica y XSD indicados.
 servers:
   - url: https://api.ejemplo-hangaroa.ec/api/v1
     description: Entorno de despliegue en VPS (HTTPS)
@@ -31,24 +50,28 @@ tags:
     description: Administración global de empresas y supervisión del sistema (Administrador de Plataforma).
   - name: Company
     description: Datos de la empresa emisora y gestión del certificado digital .p12.
+  - name: API Keys
+    description: Gestión de claves API por empresa para integraciones externas.
   - name: Establishments
     description: Establecimientos, puntos de emisión y consulta de secuenciales.
   - name: Users
     description: Gestión de usuarios internos y roles dentro de la empresa.
+  - name: Products
+    description: Catálogo de productos/servicios para autocompletar líneas de comprobantes (no es un sistema de ventas).
   - name: Recipients
     description: Registro y consulta de receptores de comprobantes.
   - name: Invoices
-    description: Emisión de facturas electrónicas (A-01).
+    description: Emisión asíncrona de facturas electrónicas (A-01, XML 1.1.0).
   - name: Purchase Liquidations
-    description: Emisión de liquidaciones de compra (A-02).
+    description: Emisión asíncrona de liquidaciones de compra (A-02, XML 1.1.0).
   - name: Credit Notes
-    description: Emisión de notas de crédito (A-03).
+    description: Emisión asíncrona de notas de crédito (A-03, XML 1.1.0).
   - name: Debit Notes
-    description: Emisión de notas de débito (A-04).
+    description: Emisión asíncrona de notas de débito (A-04, XML 1.1.0).
   - name: Shipping Guides
-    description: Emisión de guías de remisión (A-05).
+    description: Emisión asíncrona de guías de remisión (A-05, XML 1.1.0).
   - name: Withholdings
-    description: Emisión de comprobantes de retención (A-06).
+    description: Emisión asíncrona de comprobantes de retención (A-06, XML 2.0.0).
   - name: Documents
     description: Consulta de comprobantes, resumen, actualización de estado SRI, descarga de XML/RIDE y reenvío de correo.
 
@@ -62,6 +85,15 @@ components:
       scheme: bearer
       bearerFormat: JWT
       description: Token JWT emitido al iniciar sesión en el portal web.
+    ApiKeyAuth:
+      type: apiKey
+      in: header
+      name: X-API-Key
+      description: |
+        Clave API asociada a una empresa emisora para integraciones externas (ERP, POS,
+        e-commerce). La empresa se determina a partir de la clave. Solo habilita operaciones de
+        emisión, receptores, catálogo (lectura), lectura de establecimientos y puntos de emisión,
+        y documentos (consulta, estado, XML, RIDE y reenvío de correo).
 
   parameters:
     DocumentIdParam:
@@ -73,7 +105,6 @@ components:
         type: string
         format: uuid
       example: "8c7a3f51-9b2d-4c1e-a510-22e4d910b701"
-
     EstablishmentIdParam:
       name: establishment_id
       in: path
@@ -83,7 +114,6 @@ components:
         type: string
         format: uuid
       example: "77777777-8888-4999-8aaa-bbbbbbbbbbbb"
-
     EmissionPointIdParam:
       name: point_id
       in: path
@@ -93,7 +123,6 @@ components:
         type: string
         format: uuid
       example: "99999999-aaaa-4bbb-8ccc-dddddddddddd"
-
     RecipientIdParam:
       name: recipient_id
       in: path
@@ -103,6 +132,24 @@ components:
         type: string
         format: uuid
       example: "4d2e8a11-77bc-49f0-b123-98a765432100"
+    ProductIdParam:
+      name: product_id
+      in: path
+      required: true
+      description: Identificador único del producto/servicio del catálogo.
+      schema:
+        type: string
+        format: uuid
+      example: "a1b2c3d4-e5f6-4789-8abc-def012345678"
+    ApiKeyIdParam:
+      name: key_id
+      in: path
+      required: true
+      description: Identificador único de la API Key.
+      schema:
+        type: string
+        format: uuid
+      example: "c9d8e7f6-1234-4abc-9def-0123456789ab"
 
   responses:
     BadRequest:
@@ -115,8 +162,8 @@ components:
             code: "VALIDATION_ERROR"
             message: "Uno o más campos no cumplen con el formato o las reglas de validación."
             details:
-              - field: "establishment_id"
-                issue: "El punto de emisión no pertenece al establecimiento indicado."
+              - field: "issue_date"
+                issue: "Formato esperado dd/MM/yyyy (ej. 16/12/2026)."
     Unauthorized:
       description: Credenciales ausentes, inválidas o expiradas.
       content:
@@ -164,12 +211,9 @@ components:
         issue:
           type: string
           example: "Formato de correo electrónico no válido."
-
     ErrorResponse:
       type: object
-      required:
-        - code
-        - message
+      required: [code, message]
       properties:
         code:
           type: string
@@ -183,6 +227,19 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/ErrorDetail"
+
+    Role:
+      type: string
+      description: |
+        Rol del usuario.
+        - `platform_admin`: Administrador de Plataforma (sin `company_id`). No se combina con
+          `company_admin` ni `operator`, porque no debe acceder al contenido tributario de una
+          empresa.
+        - `company_admin`: Administrador de Empresa.
+        - `operator`: Facturador / Operador.
+        Un usuario de empresa puede tener uno o ambos de `company_admin` y `operator`.
+      enum: [platform_admin, company_admin, operator]
+      example: "operator"
 
     DocumentType:
       type: string
@@ -199,20 +256,19 @@ components:
     DocumentStatus:
       type: string
       description: |
-        Estado del comprobante en el flujo de emisión.
-        - `draft`: borrador.
-        - `validating`: en validación de datos/XML.
-        - `validation_error`: error de validación de datos o XML.
-        - `validated`: validado, listo para firma.
-        - `signed`: firmado electrónicamente.
-        - `technical_error`: error técnico al firmar.
-        - `sent`: enviado al SRI.
-        - `retry_pending`: pendiente de reintento por falla de comunicación.
-        - `rejected_reception`: rechazado en recepción por el SRI.
-        - `received`: recibido por el SRI (aún sin autorización).
-        - `pending_authorization`: pendiente de autorización ante el SRI.
-        - `authorized`: autorizado por el SRI.
-        - `unauthorized`: no autorizado por el SRI.
+        Estado del comprobante en el flujo asíncrono. Mapeo con el diagrama de estados del SRS:
+        - `draft`, `validating`, `validated` → Generado (antes de firma).
+        - `validation_error` → ErrorValidacion.
+        - `signed` → Firmado.
+        - `technical_error` → falla técnica de firma (estado técnico, no tributario).
+        - `en_cola`, `enviando`, `sent` → envío al SRI.
+        - `retry_pending`, `resultado_desconocido` → PendienteEnvio / reintento técnico.
+        - `rejected_reception` → Devuelta.
+        - `received`, `pending_authorization` → Recibida.
+        - `authorized` → Autorizado.
+        - `unauthorized` → NoAutorizado.
+        Los estados técnicos (`retry_pending`, `resultado_desconocido`, `technical_error`) no son
+        rechazo tributario.
       enum:
         - draft
         - validating
@@ -220,8 +276,11 @@ components:
         - validated
         - signed
         - technical_error
+        - en_cola
+        - enviando
         - sent
         - retry_pending
+        - resultado_desconocido
         - rejected_reception
         - received
         - pending_authorization
@@ -234,11 +293,15 @@ components:
       enum: [not_sent, sent, failed]
       example: "sent"
 
+    SriDate:
+      type: string
+      description: Fecha tributaria en formato `dd/MM/yyyy` (formato exigido por el SRI).
+      pattern: '^\d{2}/\d{2}/\d{4}$'
+      example: "16/12/2026"
+
     LoginRequest:
       type: object
-      required:
-        - email
-        - password
+      required: [email, password]
       properties:
         email:
           type: string
@@ -248,73 +311,51 @@ components:
           type: string
           format: password
           example: "ClaveSeguraEjemplo123!"
-
     LoginResponse:
       type: object
-      required:
-        - access_token
-        - refresh_token
-        - token_type
-        - expires_in
-        - refresh_expires_in
-        - user
+      required: [access_token, refresh_token, token_type, expires_in, refresh_expires_in, user]
       properties:
         access_token:
           type: string
-          example: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.ejemplo.token"
         refresh_token:
           type: string
           description: Token de refresco de larga duración. Se usa en `/auth/refresh`.
-          example: "r3fr3sh.ejemplo.token"
         token_type:
           type: string
           example: "Bearer"
         expires_in:
           type: integer
-          description: Vigencia del access_token en segundos.
           example: 900
         refresh_expires_in:
           type: integer
-          description: Vigencia del refresh_token en segundos.
           example: 604800
         user:
           $ref: "#/components/schemas/UserSummary"
-
     RefreshRequest:
       type: object
-      required:
-        - refresh_token
+      required: [refresh_token]
       properties:
         refresh_token:
           type: string
           format: password
-          example: "r3fr3sh.ejemplo.token"
-
     RefreshResponse:
       type: object
-      required:
-        - access_token
-        - token_type
-        - expires_in
+      required: [access_token, token_type, expires_in]
       properties:
         access_token:
           type: string
         refresh_token:
           type: string
-          description: |
-            Opcional. Si el servidor rota el refresh token, se devuelve uno nuevo y el anterior
-            queda inválido. Si no se devuelve, el refresh token anterior sigue vigente hasta expirar.
+          description: Opcional si el servidor rota el refresh token.
         token_type:
           type: string
           example: "Bearer"
         expires_in:
           type: integer
           example: 900
-
     LogoutRequest:
       type: object
-      required:
-        - refresh_token
+      required: [refresh_token]
       properties:
         refresh_token:
           type: string
@@ -322,120 +363,89 @@ components:
 
     UserSummary:
       type: object
-      required:
-        - id
-        - name
-        - email
-        - role
-        - active
+      required: [id, name, email, roles, active]
       properties:
         id:
           type: string
           format: uuid
-          example: "3b1f9a20-4c6e-41d8-9012-55a8c31e2001"
         company_id:
           type:
             - string
             - "null"
           format: uuid
-          description: Nulo para Administrador de Plataforma; presente para usuarios de empresa.
-          example: "11111111-2222-4333-8444-555555555555"
+          description: |
+            Nulo para Administrador de Plataforma; presente para usuarios de empresa.
         name:
           type: string
-          example: "Camila Mendoza"
         email:
           type: string
           format: email
-          example: "operador@hangaroa.ec"
-        role:
-          type: string
-          enum: [platform_admin, company_admin, operator]
-          example: "operator"
+        roles:
+          type: array
+          minItems: 1
+          items:
+            $ref: "#/components/schemas/Role"
+          description: |
+            Roles del usuario. Si incluye `platform_admin`, no puede incluir `company_admin` ni
+            `operator` (y `company_id` es nulo).
+          example: ["company_admin", "operator"]
         active:
           type: boolean
-          example: true
 
     CompanyCreateRequest:
       type: object
-      required:
-        - ruc
-        - business_name
+      required: [ruc, business_name]
       properties:
         ruc:
           type: string
           description: RUC de 13 dígitos único en la plataforma.
-          example: "0999999999001"
         business_name:
           type: string
-          example: "Hangaroa S.A."
         trade_name:
           type: string
-          example: "Hangaroa"
         environment:
           type: string
           enum: [test, production]
           default: test
-          description: Ambiente SRI configurado inicialmente para la empresa.
-          example: "test"
         status:
           type: string
           enum: [active, suspended]
           default: active
-          example: "active"
-
     CompanyResponse:
       type: object
-      required:
-        - id
-        - ruc
-        - business_name
-        - environment
-        - status
-        - created_at
+      required: [id, ruc, business_name, environment, status, created_at]
       properties:
         id:
           type: string
           format: uuid
-          example: "11111111-2222-4333-8444-555555555555"
         ruc:
           type: string
-          example: "0999999999001"
         business_name:
           type: string
-          example: "Hangaroa S.A."
         trade_name:
           type: string
-          example: "Hangaroa"
         environment:
           type: string
           enum: [test, production]
-          example: "test"
         status:
           type: string
           enum: [active, suspended]
-          example: "active"
         certificate_valid_until:
           type:
             - string
             - "null"
           format: date-time
-          example: "2027-08-15T23:59:59Z"
         created_at:
           type: string
           format: date-time
-          example: "2026-10-01T14:30:00Z"
-
     CompanyPatchRequest:
       type: object
       description: |
-        Campos editables por el Administrador de Empresa. El campo `environment` no es editable
-        desde aquí; el cambio de ambiente SRI se realiza por un Administrador de Plataforma
-        en `/platform/companies/{company_id}/environment`.
+        Campos editables por el Administrador de Empresa. `environment` no es editable aquí;
+        lo cambia el Administrador de Plataforma en `/platform/companies/{company_id}/environment`.
       properties:
         trade_name:
           type: string
-          example: "Hangaroa Soluciones"
-
     CompanyStatusPatchRequest:
       type: object
       required: [status]
@@ -443,8 +453,6 @@ components:
         status:
           type: string
           enum: [active, suspended]
-          example: "suspended"
-
     CompanyEnvironmentPatchRequest:
       type: object
       required: [environment]
@@ -452,35 +460,78 @@ components:
         environment:
           type: string
           enum: [test, production]
-          example: "production"
+
+    ApiKeyCreateRequest:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+          description: Nombre descriptivo de la clave (ej. "ERP Producción").
+          example: "ERP Producción"
+    ApiKeyCreateResponse:
+      type: object
+      required: [id, name, key, prefix, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        key:
+          type: string
+          description: |
+            Clave API en claro. Se muestra una única vez en la creación; no se almacena en claro
+            ni se vuelve a exponer.
+        prefix:
+          type: string
+          description: Prefijo visible de la clave para identificación.
+          example: "sk_live_ab12"
+        created_at:
+          type: string
+          format: date-time
+    ApiKeySummary:
+      type: object
+      required: [id, name, prefix, active, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        prefix:
+          type: string
+        active:
+          type: boolean
+        created_at:
+          type: string
+          format: date-time
+        last_used_at:
+          type:
+            - string
+            - "null"
+          format: date-time
+        revoked_at:
+          type:
+            - string
+            - "null"
+          format: date-time
 
     EstablishmentCreateRequest:
       type: object
-      required:
-        - code
-        - address
+      required: [code, address]
       properties:
         code:
           type: string
-          description: Código de establecimiento (ej. 001).
-          example: "001"
         name:
           type: string
-          example: "Matriz Guayaquil"
         address:
           type: string
-          example: "Av. Francisco de Orellana y Calle Principal, Guayaquil"
-
     EstablishmentPatchRequest:
       type: object
-      description: |
-        Desactivar un establecimiento impide usarlo para emitir comprobantes.
-        Los puntos de emisión asociados se desactivan de forma independiente.
       properties:
         active:
           type: boolean
-          example: false
-
     EstablishmentResponse:
       type: object
       required: [id, code, address, active]
@@ -488,48 +539,30 @@ components:
         id:
           type: string
           format: uuid
-          example: "77777777-8888-4999-8aaa-bbbbbbbbbbbb"
         code:
           type: string
-          example: "001"
         name:
           type: string
-          example: "Matriz Guayaquil"
         address:
           type: string
-          example: "Av. Francisco de Orellana y Calle Principal, Guayaquil"
         active:
           type: boolean
-          example: true
-
     EmissionPointCreateRequest:
       type: object
-      required:
-        - code
-        - initial_sequence
+      required: [code, initial_sequence]
       properties:
         code:
           type: string
-          description: Código de punto de emisión (ej. 001).
-          example: "001"
         description:
           type: string
-          example: "Caja Principal"
         initial_sequence:
           type: integer
           minimum: 1
-          example: 1
-
     EmissionPointPatchRequest:
       type: object
-      description: |
-        Desactivar un punto de emisión impide emitir nuevos comprobantes desde él.
-        El secuencial actual se conserva.
       properties:
         active:
           type: boolean
-          example: false
-
     EmissionPointResponse:
       type: object
       required: [id, code, current_sequence, active]
@@ -537,164 +570,184 @@ components:
         id:
           type: string
           format: uuid
-          example: "99999999-aaaa-4bbb-8ccc-dddddddddddd"
         code:
           type: string
-          example: "001"
         description:
           type: string
-          example: "Caja Principal"
         current_sequence:
           type: integer
-          example: 42
         active:
           type: boolean
-          example: true
 
     RecipientCreateRequest:
       type: object
-      required:
-        - identification_type
-        - identification
-        - full_name
+      required: [identification_type, identification, full_name]
       properties:
         identification_type:
           type: string
           description: |
-            Tipo de identificación según catálogo aplicable. El valor `consumidor_final` se usa
-            para ventas a consumidor final (la identificación puede ser el valor de relleno
-            definido por la ficha técnica del SRI).
-          example: "cedula"
+            Código de tipo de identificación SRI: `04` RUC, `05` cédula, `06` pasaporte,
+            `07` consumidor final, `08` identificación del exterior.
+          example: "05"
         identification:
           type: string
+          description: Para consumidor final (`07`) se usa `9999999999999`.
           example: "0912345678"
         full_name:
           type: string
-          example: "Luis Alberto Vera"
         email:
           type: string
           format: email
-          description: |
-            Opcional. El SRI no exige correo del receptor. Si se registra, se usará para enviar
-            el XML autorizado y el RIDE cuando corresponda.
-          example: "luis.vera@ejemplo.ec"
+          description: Opcional. El SRI no exige correo.
         address:
           type: string
-          example: "Cdla. Kennedy Norte, Guayaquil"
         phone:
           type: string
-          example: "0998765432"
-
     RecipientPatchRequest:
       type: object
-      description: |
-        Permite completar o actualizar datos de contacto y nombre del receptor.
-        Los cambios no modifican comprobantes ya emitidos.
       properties:
         full_name:
           type: string
-          example: "Luis Alberto Vera"
         email:
           type: string
           format: email
-          example: "luis.vera@ejemplo.ec"
         address:
           type: string
-          example: "Cdla. Kennedy Norte, Guayaquil"
         phone:
           type: string
-          example: "0998765432"
-
     RecipientResponse:
       type: object
-      required:
-        - id
-        - identification_type
-        - identification
-        - full_name
+      required: [id, identification_type, identification, full_name]
       properties:
         id:
           type: string
           format: uuid
-          example: "4d2e8a11-77bc-49f0-b123-98a765432100"
         identification_type:
           type: string
-          example: "cedula"
         identification:
           type: string
-          example: "0912345678"
         full_name:
           type: string
-          example: "Luis Alberto Vera"
         email:
           type:
             - string
             - "null"
           format: email
-          example: "luis.vera@ejemplo.ec"
         address:
           type: string
-          example: "Cdla. Kennedy Norte, Guayaquil"
         phone:
           type: string
-          example: "0998765432"
 
-    LineItemInput:
+    ProductCreateRequest:
       type: object
-      required:
-        - code
-        - description
-        - quantity
-        - unit_price
+      description: |
+        Producto o servicio del catálogo de autocompletado. No maneja inventario ni stock.
+        `tax_code` y `tax_rate_code` corresponden a catálogos SRI: impuesto (`2` IVA, `3` ICE,
+        `5` IRBPNR) y tarifa (`2` 12%, `0` 0%, `4` diferenciado, `6` no objeto, `7` exento).
+      required: [code, description, unit_price]
       properties:
         code:
           type: string
-          example: "PROD-001"
+        auxiliary_code:
+          type: string
         description:
           type: string
-          example: "Servicio de soporte técnico mensual"
-        quantity:
-          type: number
-          format: double
-          example: 1
         unit_price:
           type: number
           format: double
-          example: 100.00
+        tax_code:
+          type: string
+          example: "2"
+        tax_rate_code:
+          type: string
+          example: "2"
+        active:
+          type: boolean
+          default: true
+    ProductPatchRequest:
+      type: object
+      properties:
+        code:
+          type: string
+        auxiliary_code:
+          type: string
+        description:
+          type: string
+        unit_price:
+          type: number
+          format: double
+        tax_code:
+          type: string
+        tax_rate_code:
+          type: string
+        active:
+          type: boolean
+    ProductResponse:
+      type: object
+      required: [id, code, description, unit_price, tax_code, tax_rate_code, active]
+      properties:
+        id:
+          type: string
+          format: uuid
+        code:
+          type: string
+        auxiliary_code:
+          type: string
+        description:
+          type: string
+        unit_price:
+          type: number
+          format: double
+        tax_code:
+          type: string
+        tax_rate_code:
+          type: string
+        active:
+          type: boolean
+
+    LineItemInput:
+      type: object
+      required: [code, description, quantity, unit_price]
+      properties:
+        code:
+          type: string
+        auxiliary_code:
+          type: string
+          description: Código auxiliar opcional (hasta 25 caracteres según SRI).
+        description:
+          type: string
+        quantity:
+          type: number
+          format: double
+          description: Hasta 6 decimales.
+        unit_price:
+          type: number
+          format: double
+          description: Precio unitario sin impuestos, hasta 6 decimales.
         discount:
           type: number
           format: double
           default: 0.00
-          example: 0.00
         tax_code:
           type: string
-          description: Código de impuesto según catálogo SRI vigente (ilustrativo).
-          example: "IVA_STANDARD"
+          example: "2"
+        tax_rate_code:
+          type: string
+          example: "2"
         tax_amount:
           type: number
           format: double
-          example: 15.00
 
     InvoiceCreateRequest:
       type: object
-      required:
-        - establishment_code
-        - emission_point_code
-        - issue_date
-        - recipient
-        - items
-        - totals
+      required: [establishment_code, emission_point_code, issue_date, recipient, items, totals]
       properties:
         establishment_code:
           type: string
-          example: "001"
         emission_point_code:
           type: string
-          example: "001"
         issue_date:
-          type: string
-          format: date
-          example: "2026-12-16"
+          $ref: "#/components/schemas/SriDate"
         recipient:
           $ref: "#/components/schemas/RecipientCreateRequest"
         items:
@@ -705,81 +758,56 @@ components:
         totals:
           type: object
           description: |
-            Totales declarados por el cliente. El servidor recalcula los totales a partir de
-            `items`, `tax_code` y catálogos vigentes; si no coinciden, la solicitud se rechaza
-            con 400 (`VALIDATION_ERROR`).
-          required:
-            - subtotal
-            - tax_total
-            - total
+            Totales declarados por el cliente. El servidor recalcula a partir de `items`,
+            `tax_code` y catálogos SRI; si no coinciden, responde 400.
+          required: [subtotal, tax_total, total]
           properties:
             subtotal:
               type: number
               format: double
-              example: 100.00
             discount_total:
               type: number
               format: double
-              example: 0.00
             tax_total:
               type: number
               format: double
-              example: 15.00
             total:
               type: number
               format: double
-              example: 115.00
         send_email_on_authorization:
           type: boolean
           default: true
           description: |
-            Si es `true` y el receptor tiene correo registrado, se envía el XML autorizado y el
-            RIDE después de la autorización. Si el receptor no tiene correo, el envío se omite y
-            `email_status` queda como `not_sent`.
-          example: true
-
+            Si es `true` y el receptor tiene correo, se envía el XML autorizado y el RIDE tras la
+            autorización. Si no hay correo, `email_status` queda `not_sent`.
     GenericDocumentRequest:
       type: object
       description: |
-        Estructura ilustrativa para emisión de comprobantes distintos de factura
-        (Liquidación de Compra, Nota de Crédito, Nota de Débito, Guía de Remisión o Retención).
-        Los campos específicos obligatorios se validan según el tipo de documento y la ficha técnica SRI vigente.
-      required:
-        - establishment_code
-        - emission_point_code
-        - issue_date
-        - subject
-        - totals
+        Estructura para emisión asíncrona de comprobantes distintos de factura. Los campos
+        obligatorios específicos se validan según el tipo y el XSD SRI aplicable (1.1.0 para
+        liquidación, notas y guía; 2.0.0 para retención).
+      required: [establishment_code, emission_point_code, issue_date, subject, totals]
       properties:
         establishment_code:
           type: string
-          example: "001"
         emission_point_code:
           type: string
-          example: "001"
         issue_date:
-          type: string
-          format: date
-          example: "2026-12-16"
+          $ref: "#/components/schemas/SriDate"
         reference_document:
           type: object
-          description: Requerido en notas de crédito y notas de débito para vincular el comprobante sustento.
+          description: Requerido en notas de crédito y débito para vincular el comprobante sustento.
           properties:
             document_type:
               $ref: "#/components/schemas/DocumentType"
             access_key:
               type: string
-              example: "1612202601099999999900110010000000011234567891"
             sequential:
               type: string
-              example: "000000001"
             issue_date:
-              type: string
-              format: date
-              example: "2026-12-10"
+              $ref: "#/components/schemas/SriDate"
             reason:
               type: string
-              example: "Devolución parcial de mercadería"
         subject:
           $ref: "#/components/schemas/RecipientCreateRequest"
         details:
@@ -787,28 +815,36 @@ components:
           items:
             type: object
             additionalProperties: true
-          example:
-            - description: "Ajuste por ítem devuelto"
-              amount: 20.00
         totals:
           type: object
-          required:
-            - subtotal
-            - tax_total
-            - total
+          required: [subtotal, tax_total, total]
           properties:
             subtotal:
               type: number
               format: double
-              example: 20.00
             tax_total:
               type: number
               format: double
-              example: 3.00
             total:
               type: number
               format: double
-              example: 23.00
+
+    DocumentAcceptedResponse:
+      type: object
+      description: |
+        Respuesta `202 Accepted` de una solicitud de emisión asíncrona. El estado inicial es
+        `en_cola` o `validating`; el procesamiento (XSD, firma, envío SRI y autorización) ocurre
+        en segundo plano.
+      required: [id, status, message]
+      properties:
+        id:
+          type: string
+          format: uuid
+        status:
+          $ref: "#/components/schemas/DocumentStatus"
+        message:
+          type: string
+          example: "Comprobante encolado. El envío al SRI y la consulta de autorización se procesan en segundo plano."
 
     DocumentSummary:
       type: object
@@ -826,46 +862,35 @@ components:
         id:
           type: string
           format: uuid
-          example: "8c7a3f51-9b2d-4c1e-a510-22e4d910b701"
         document_type:
           $ref: "#/components/schemas/DocumentType"
         establishment_code:
           type: string
-          example: "001"
         emission_point_code:
           type: string
-          example: "001"
         sequential:
           type: string
-          example: "000000042"
         access_key:
           type: string
-          description: Clave de acceso de 49 dígitos generada conforme a la ficha técnica SRI.
-          example: "1612202601099999999900110010000000421234567891"
+          description: Clave de acceso de 49 dígitos.
         issue_date:
-          type: string
-          format: date
-          example: "2026-12-16"
+          $ref: "#/components/schemas/SriDate"
         recipient_name:
           type: string
-          example: "Luis Alberto Vera"
         total:
           type: number
           format: double
-          example: 115.00
         status:
           $ref: "#/components/schemas/DocumentStatus"
         authorization_number:
           type:
             - string
             - "null"
-          example: "1612202601099999999900110010000000421234567891"
         authorization_date:
           type:
             - string
             - "null"
           format: date-time
-          example: "2026-12-16T14:47:10-05:00"
         sri_messages:
           type: array
           items:
@@ -873,23 +898,15 @@ components:
             properties:
               identifier:
                 type: string
-                example: "35"
               message:
                 type: string
-                example: "DOCUMENTO AUTORIZADO"
               additional_info:
                 type: string
-                example: ""
         email_status:
           $ref: "#/components/schemas/EmailStatus"
-
     DocumentListResponse:
       type: object
-      required:
-        - items
-        - page
-        - page_size
-        - total_items
+      required: [items, page, page_size, total_items]
       properties:
         items:
           type: array
@@ -897,48 +914,27 @@ components:
             $ref: "#/components/schemas/DocumentSummary"
         page:
           type: integer
-          example: 1
         page_size:
           type: integer
-          example: 20
         total_items:
           type: integer
-          example: 1
-
     DocumentPanelSummary:
       type: object
-      description: Resumen agregado para el panel del portal web (RF-25).
-      required:
-        - total
-        - by_status
-        - by_type
-        - generated_at
+      required: [total, by_status, by_type, generated_at]
       properties:
         total:
           type: integer
-          example: 42
         by_status:
           type: object
           additionalProperties:
             type: integer
-          example:
-            authorized: 30
-            pending_authorization: 5
-            rejected_reception: 2
-            retry_pending: 5
         by_type:
           type: object
           additionalProperties:
             type: integer
-          example:
-            invoice: 25
-            credit_note: 10
-            purchase_liquidation: 5
-            debit_note: 2
         generated_at:
           type: string
           format: date-time
-          example: "2026-12-16T14:46:00-05:00"
 
     EnvironmentStatus:
       type: object
@@ -947,18 +943,13 @@ components:
         status:
           type: string
           enum: [operational, degraded, down]
-          example: "operational"
         sri_reachable:
           type: boolean
-          example: true
         last_check_at:
           type: string
           format: date-time
-          example: "2026-12-16T14:46:00-05:00"
         message:
           type: string
-          example: "Servicios del SRI accesibles."
-
     PlatformStatusResponse:
       type: object
       required: [service_status, environments, checked_at]
@@ -966,7 +957,6 @@ components:
         service_status:
           type: string
           enum: [operational, degraded, down]
-          example: "operational"
         environments:
           type: object
           required: [test, production]
@@ -978,16 +968,12 @@ components:
         checked_at:
           type: string
           format: date-time
-          example: "2026-12-16T14:46:00-05:00"
 
 paths:
   /auth/login:
     post:
       tags: [Authentication]
       summary: Iniciar sesión
-      description: |
-        Autentica un usuario del portal web mediante correo y contraseña. Devuelve un
-        `access_token` de corta duración y un `refresh_token` de larga duración.
       security: []
       requestBody:
         required: true
@@ -1006,14 +992,10 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
-
   /auth/refresh:
     post:
       tags: [Authentication]
       summary: Renovar access_token
-      description: |
-        Emite un nuevo `access_token` a partir de un `refresh_token` vigente. Opcionalmente
-        puede rotar el `refresh_token`.
       security: []
       requestBody:
         required: true
@@ -1032,14 +1014,10 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
-
   /auth/logout:
     post:
       tags: [Authentication]
       summary: Cerrar sesión
-      description: Revoca el refresh_token asociado al usuario autenticado.
-      security:
-        - BearerAuth: []
       requestBody:
         required: true
         content:
@@ -1053,12 +1031,10 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
-
   /auth/me:
     get:
       tags: [Authentication]
       summary: Obtener usuario autenticado
-      description: Devuelve los datos básicos y el rol del usuario autenticado mediante JWT.
       responses:
         "200":
           description: Perfil del usuario actual.
@@ -1073,7 +1049,6 @@ paths:
     get:
       tags: [Platform]
       summary: Listar empresas registradas
-      description: Lista las empresas emisoras registradas en la plataforma (solo Administrador de Plataforma).
       responses:
         "200":
           description: Listado de empresas.
@@ -1090,7 +1065,6 @@ paths:
     post:
       tags: [Platform]
       summary: Registrar empresa emisora
-      description: Registra una nueva empresa emisora validando formato y unicidad del RUC (solo Administrador de Plataforma).
       requestBody:
         required: true
         content:
@@ -1112,12 +1086,10 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "409":
           $ref: "#/components/responses/Conflict"
-
   /platform/companies/{company_id}/status:
     patch:
       tags: [Platform]
       summary: Habilitar o suspender empresa
-      description: Cambia el estado de una empresa entre `active` y `suspended` (solo Administrador de Plataforma).
       parameters:
         - name: company_id
           in: path
@@ -1125,7 +1097,6 @@ paths:
           schema:
             type: string
             format: uuid
-          example: "11111111-2222-4333-8444-555555555555"
       requestBody:
         required: true
         content:
@@ -1134,7 +1105,7 @@ paths:
               $ref: "#/components/schemas/CompanyStatusPatchRequest"
       responses:
         "200":
-          description: Estado de la empresa actualizado.
+          description: Estado actualizado.
           content:
             application/json:
               schema:
@@ -1147,15 +1118,10 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
-
   /platform/companies/{company_id}/environment:
     patch:
       tags: [Platform]
       summary: Cambiar ambiente SRI de una empresa
-      description: |
-        Cambia el ambiente SRI (`test` o `production`) de la empresa (solo Administrador de
-        Plataforma). El cambio no modifica el estado de comprobantes ya emitidos, pero las
-        nuevas emisiones y consultas al SRI se realizan contra el nuevo ambiente.
       parameters:
         - name: company_id
           in: path
@@ -1163,7 +1129,6 @@ paths:
           schema:
             type: string
             format: uuid
-          example: "11111111-2222-4333-8444-555555555555"
       requestBody:
         required: true
         content:
@@ -1187,17 +1152,13 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
-
   /platform/status:
     get:
       tags: [Platform]
       summary: Consultar estado general de la plataforma
-      description: |
-        Devuelve el estado operativo general del servicio y el resumen por ambiente SRI
-        (`test` y `production`).
       responses:
         "200":
-          description: Estado general de la plataforma.
+          description: Estado general.
           content:
             application/json:
               schema:
@@ -1211,9 +1172,6 @@ paths:
     get:
       tags: [Company]
       summary: Consultar empresa actual
-      description: |
-        Obtiene los datos de la empresa asociada a la credencial. Para el Administrador de
-        Plataforma no hay empresa asociada; la operación devuelve 403.
       responses:
         "200":
           description: Datos de la empresa.
@@ -1228,9 +1186,6 @@ paths:
     patch:
       tags: [Company]
       summary: Actualizar datos de la empresa
-      description: |
-        Actualiza parámetros permitidos de la empresa emisora (Administrador de Empresa).
-        El ambiente SRI no se puede cambiar desde este endpoint.
       requestBody:
         required: true
         content:
@@ -1250,15 +1205,10 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
-
   /company/certificate:
     put:
       tags: [Company]
       summary: Cargar o actualizar certificado digital .p12
-      description: |
-        Carga el archivo `.p12` y su contraseña para la empresa emisora.
-        El servidor valida que el archivo pueda abrirse, coincida la contraseña y no esté vencido,
-        almacenándolos de forma cifrada sin exponer secretos en respuestas ni logs.
       requestBody:
         required: true
         content:
@@ -1273,10 +1223,9 @@ paths:
                 password:
                   type: string
                   format: password
-                  example: "ClaveCertificadoEjemplo"
       responses:
         "200":
-          description: Certificado validado y almacenado de forma cifrada.
+          description: Certificado validado y almacenado.
           content:
             application/json:
               schema:
@@ -1284,15 +1233,12 @@ paths:
                 properties:
                   status:
                     type: string
-                    example: "active"
                   valid_from:
                     type: string
                     format: date-time
-                    example: "2025-08-15T00:00:00Z"
                   valid_until:
                     type: string
                     format: date-time
-                    example: "2027-08-15T23:59:59Z"
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
@@ -1300,11 +1246,70 @@ paths:
         "403":
           $ref: "#/components/responses/Forbidden"
 
+  /company/api-keys:
+    get:
+      tags: [API Keys]
+      summary: Listar API Keys de la empresa
+      description: Lista las claves de la empresa sin exponer el secreto.
+      responses:
+        "200":
+          description: Lista de claves.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/ApiKeySummary"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    post:
+      tags: [API Keys]
+      summary: Crear API Key para integración externa
+      description: Crea una clave asociada a la empresa. La clave en claro se devuelve solo en esta respuesta.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ApiKeyCreateRequest"
+      responses:
+        "201":
+          description: Clave creada.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiKeyCreateResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /company/api-keys/{key_id}:
+    delete:
+      tags: [API Keys]
+      summary: Revocar API Key
+      parameters:
+        - $ref: "#/components/parameters/ApiKeyIdParam"
+      responses:
+        "204":
+          description: Clave revocada.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
   /establishments:
     get:
       tags: [Establishments]
-      summary: Listar establecimientos de la empresa
-      description: Lista los establecimientos registrados para la empresa autenticada.
+      summary: Listar establecimientos
+      security:
+        - BearerAuth: []
+        - ApiKeyAuth: []
       responses:
         "200":
           description: Lista de establecimientos.
@@ -1321,7 +1326,6 @@ paths:
     post:
       tags: [Establishments]
       summary: Crear establecimiento
-      description: Crea un establecimiento asociado a la empresa del Administrador de Empresa.
       requestBody:
         required: true
         content:
@@ -1343,14 +1347,10 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "409":
           $ref: "#/components/responses/Conflict"
-
   /establishments/{establishment_id}:
     patch:
       tags: [Establishments]
       summary: Activar o desactivar establecimiento
-      description: |
-        Activa o desactiva un establecimiento de la empresa. Un establecimiento inactivo no
-        puede usarse para emitir nuevos comprobantes.
       parameters:
         - $ref: "#/components/parameters/EstablishmentIdParam"
       requestBody:
@@ -1374,12 +1374,13 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
-
   /establishments/{establishment_id}/emission-points:
     get:
       tags: [Establishments]
-      summary: Listar puntos de emisión de un establecimiento
-      description: Consulta los puntos de emisión y su secuencial actual dentro del establecimiento indicado.
+      summary: Listar puntos de emisión
+      security:
+        - BearerAuth: []
+        - ApiKeyAuth: []
       parameters:
         - $ref: "#/components/parameters/EstablishmentIdParam"
       responses:
@@ -1400,7 +1401,6 @@ paths:
     post:
       tags: [Establishments]
       summary: Crear punto de emisión
-      description: Crea un punto de emisión y configura su secuencial inicial (Administrador de Empresa).
       parameters:
         - $ref: "#/components/parameters/EstablishmentIdParam"
       requestBody:
@@ -1426,14 +1426,10 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
-
   /establishments/{establishment_id}/emission-points/{point_id}:
     patch:
       tags: [Establishments]
       summary: Activar o desactivar punto de emisión
-      description: |
-        Activa o desactiva un punto de emisión. Un punto inactivo no puede usarse para emitir
-        nuevos comprobantes; el secuencial actual se conserva.
       parameters:
         - $ref: "#/components/parameters/EstablishmentIdParam"
         - $ref: "#/components/parameters/EmissionPointIdParam"
@@ -1463,7 +1459,6 @@ paths:
     get:
       tags: [Users]
       summary: Listar usuarios de la empresa
-      description: Lista los usuarios pertenecientes a la empresa del Administrador de Empresa.
       responses:
         "200":
           description: Lista de usuarios.
@@ -1480,30 +1475,29 @@ paths:
     post:
       tags: [Users]
       summary: Crear usuario en la empresa
-      description: Crea un usuario asignado a la empresa actual con rol `company_admin` u `operator`.
+      description: Crea un usuario con uno o más roles permitidos dentro de la empresa.
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              required: [name, email, password, role]
+              required: [name, email, password, roles]
               properties:
                 name:
                   type: string
-                  example: "Diego Andrade"
                 email:
                   type: string
                   format: email
-                  example: "diego.andrade@hangaroa.ec"
                 password:
                   type: string
                   format: password
-                  example: "ClaveTemporalEjemplo456!"
-                role:
-                  type: string
-                  enum: [company_admin, operator]
-                  example: "operator"
+                roles:
+                  type: array
+                  minItems: 1
+                  items:
+                    type: string
+                    enum: [company_admin, operator]
       responses:
         "201":
           description: Usuario creado.
@@ -1519,12 +1513,10 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "409":
           $ref: "#/components/responses/Conflict"
-
   /users/{user_id}:
     patch:
       tags: [Users]
-      summary: Actualizar rol o estado de un usuario
-      description: Permite activar/desactivar o cambiar el rol permitido de un usuario dentro de la misma empresa.
+      summary: Actualizar roles o estado de un usuario
       parameters:
         - name: user_id
           in: path
@@ -1532,7 +1524,6 @@ paths:
           schema:
             type: string
             format: uuid
-          example: "3b1f9a20-4c6e-41d8-9012-55a8c31e2001"
       requestBody:
         required: true
         content:
@@ -1540,13 +1531,14 @@ paths:
             schema:
               type: object
               properties:
-                role:
-                  type: string
-                  enum: [company_admin, operator]
-                  example: "operator"
+                roles:
+                  type: array
+                  minItems: 1
+                  items:
+                    type: string
+                    enum: [company_admin, operator]
                 active:
                   type: boolean
-                  example: false
       responses:
         "200":
           description: Usuario actualizado.
@@ -1563,18 +1555,113 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
 
+  /products:
+    get:
+      tags: [Products]
+      summary: Consultar catálogo de productos
+      security:
+        - BearerAuth: []
+        - ApiKeyAuth: []
+      parameters:
+        - name: search
+          in: query
+          schema:
+            type: string
+        - name: active
+          in: query
+          schema:
+            type: boolean
+      responses:
+        "200":
+          description: Lista de productos.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/ProductResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    post:
+      tags: [Products]
+      summary: Crear producto del catálogo
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ProductCreateRequest"
+      responses:
+        "201":
+          description: Producto creado.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProductResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /products/{product_id}:
+    patch:
+      tags: [Products]
+      summary: Actualizar producto del catálogo
+      parameters:
+        - $ref: "#/components/parameters/ProductIdParam"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ProductPatchRequest"
+      responses:
+        "200":
+          description: Producto actualizado.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProductResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    delete:
+      tags: [Products]
+      summary: Desactivar producto del catálogo
+      parameters:
+        - $ref: "#/components/parameters/ProductIdParam"
+      responses:
+        "204":
+          description: Producto desactivado.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
   /recipients:
     get:
       tags: [Recipients]
       summary: Consultar receptores
-      description: Lista o busca receptores registrados dentro de la empresa autenticada.
+      security:
+        - BearerAuth: []
+        - ApiKeyAuth: []
       parameters:
         - name: identification
           in: query
-          required: false
           schema:
             type: string
-          example: "0912345678"
       responses:
         "200":
           description: Receptores encontrados.
@@ -1591,10 +1678,9 @@ paths:
     post:
       tags: [Recipients]
       summary: Registrar receptor
-      description: |
-        Registra un receptor con identificación válida, nombre/razón social y, opcionalmente,
-        correo electrónico. El SRI no exige correo del receptor; si se registra, se usa para
-        el envío del XML autorizado y el RIDE.
+      security:
+        - BearerAuth: []
+        - ApiKeyAuth: []
       requestBody:
         required: true
         content:
@@ -1614,14 +1700,13 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
-
   /recipients/{recipient_id}:
     patch:
       tags: [Recipients]
-      summary: Actualizar datos de un receptor
-      description: |
-        Actualiza nombre, correo, dirección o teléfono de un receptor dentro de la empresa
-        autenticada. Los cambios no afectan comprobantes ya emitidos.
+      summary: Actualizar receptor
+      security:
+        - BearerAuth: []
+        - ApiKeyAuth: []
       parameters:
         - $ref: "#/components/parameters/RecipientIdParam"
       requestBody:
@@ -1649,12 +1734,14 @@ paths:
   /invoices:
     post:
       tags: [Invoices]
-      summary: Emitir factura electrónica (A-01)
+      summary: Emitir factura electrónica (A-01) — asíncrono, XML 1.1.0
       description: |
-        Asigna secuencial, genera y valida el XML, lo firma con el certificado `.p12` de la empresa,
-        lo envía al servicio de recepción del SRI y consulta su estado de autorización.
-        Para consumidor final, usar `recipient.identification_type = "consumidor_final"` con la
-        identificación de relleno que defina la ficha técnica vigente del SRI.
+        Acepta la solicitud y responde `202 Accepted` con el `id` del comprobante en estado
+        `en_cola` o `validating`. El backend valida contra XSD 1.1.0, firma XAdES-BES, envía al
+        SRI y consulta la autorización en segundo plano.
+      security:
+        - BearerAuth: []
+        - ApiKeyAuth: []
       requestBody:
         required: true
         content:
@@ -1662,24 +1749,26 @@ paths:
             schema:
               $ref: "#/components/schemas/InvoiceCreateRequest"
       responses:
-        "201":
-          description: Comprobante procesado (puede quedar autorizado, pendiente de autorización o con respuesta del SRI).
+        "202":
+          description: Solicitud aceptada para procesamiento asíncrono.
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/DocumentSummary"
+                $ref: "#/components/schemas/DocumentAcceptedResponse"
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
-
   /purchase-liquidations:
     post:
       tags: [Purchase Liquidations]
-      summary: Emitir liquidación de compra (A-02)
-      description: Emite, firma, transmite al SRI y consulta la autorización de una liquidación de compra.
+      summary: Emitir liquidación de compra (A-02) — asíncrono, XML 1.1.0
+      description: Acepta la solicitud y procesa en segundo plano.
+      security:
+        - BearerAuth: []
+        - ApiKeyAuth: []
       requestBody:
         required: true
         content:
@@ -1687,24 +1776,26 @@ paths:
             schema:
               $ref: "#/components/schemas/GenericDocumentRequest"
       responses:
-        "201":
-          description: Liquidación de compra procesada.
+        "202":
+          description: Solicitud aceptada.
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/DocumentSummary"
+                $ref: "#/components/schemas/DocumentAcceptedResponse"
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
-
   /credit-notes:
     post:
       tags: [Credit Notes]
-      summary: Emitir nota de crédito (A-03)
-      description: Emite una nota de crédito vinculada a un comprobante previo autorizado según las reglas del SRI.
+      summary: Emitir nota de crédito (A-03) — asíncrono, XML 1.1.0
+      description: Acepta la solicitud y procesa en segundo plano. Requiere referencia a comprobante previo autorizado.
+      security:
+        - BearerAuth: []
+        - ApiKeyAuth: []
       requestBody:
         required: true
         content:
@@ -1712,24 +1803,26 @@ paths:
             schema:
               $ref: "#/components/schemas/GenericDocumentRequest"
       responses:
-        "201":
-          description: Nota de crédito procesada.
+        "202":
+          description: Solicitud aceptada.
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/DocumentSummary"
+                $ref: "#/components/schemas/DocumentAcceptedResponse"
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
-
   /debit-notes:
     post:
       tags: [Debit Notes]
-      summary: Emitir nota de débito (A-04)
-      description: Emite una nota de débito asociada a un comprobante previo válido.
+      summary: Emitir nota de débito (A-04) — asíncrono, XML 1.1.0
+      description: Acepta la solicitud y procesa en segundo plano. Requiere referencia a comprobante previo válido.
+      security:
+        - BearerAuth: []
+        - ApiKeyAuth: []
       requestBody:
         required: true
         content:
@@ -1737,24 +1830,26 @@ paths:
             schema:
               $ref: "#/components/schemas/GenericDocumentRequest"
       responses:
-        "201":
-          description: Nota de débito procesada.
+        "202":
+          description: Solicitud aceptada.
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/DocumentSummary"
+                $ref: "#/components/schemas/DocumentAcceptedResponse"
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
-
   /shipping-guides:
     post:
       tags: [Shipping Guides]
-      summary: Emitir guía de remisión (A-05)
-      description: Emite una guía de remisión para sustento de traslado de mercadería conforme al SRI.
+      summary: Emitir guía de remisión (A-05) — asíncrono, XML 1.1.0
+      description: Acepta la solicitud y procesa en segundo plano.
+      security:
+        - BearerAuth: []
+        - ApiKeyAuth: []
       requestBody:
         required: true
         content:
@@ -1762,24 +1857,26 @@ paths:
             schema:
               $ref: "#/components/schemas/GenericDocumentRequest"
       responses:
-        "201":
-          description: Guía de remisión procesada.
+        "202":
+          description: Solicitud aceptada.
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/DocumentSummary"
+                $ref: "#/components/schemas/DocumentAcceptedResponse"
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
-
   /withholdings:
     post:
       tags: [Withholdings]
-      summary: Emitir comprobante de retención (A-06)
-      description: Emite un comprobante de retención con los datos del sujeto retenido, sustento e impuestos aplicables.
+      summary: Emitir comprobante de retención (A-06) — asíncrono, XML 2.0.0
+      description: Acepta la solicitud y procesa en segundo plano.
+      security:
+        - BearerAuth: []
+        - ApiKeyAuth: []
       requestBody:
         required: true
         content:
@@ -1787,12 +1884,12 @@ paths:
             schema:
               $ref: "#/components/schemas/GenericDocumentRequest"
       responses:
-        "201":
-          description: Comprobante de retención procesado.
+        "202":
+          description: Solicitud aceptada.
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/DocumentSummary"
+                $ref: "#/components/schemas/DocumentAcceptedResponse"
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
@@ -1804,7 +1901,9 @@ paths:
     get:
       tags: [Documents]
       summary: Consultar comprobantes
-      description: Busca y lista comprobantes de la empresa autenticada aplicando filtros.
+      security:
+        - BearerAuth: []
+        - ApiKeyAuth: []
       parameters:
         - name: document_type
           in: query
@@ -1829,13 +1928,11 @@ paths:
         - name: from_date
           in: query
           schema:
-            type: string
-            format: date
+            $ref: "#/components/schemas/SriDate"
         - name: to_date
           in: query
           schema:
-            type: string
-            format: date
+            $ref: "#/components/schemas/SriDate"
         - name: page
           in: query
           schema:
@@ -1851,7 +1948,7 @@ paths:
             default: 20
       responses:
         "200":
-          description: Listado paginado de comprobantes.
+          description: Listado paginado.
           content:
             application/json:
               schema:
@@ -1860,27 +1957,22 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
-
   /documents/summary:
     get:
       tags: [Documents]
-      summary: Resumen de comprobantes para el panel
-      description: |
-        Devuelve el resumen de comprobantes por estado y tipo para la empresa autenticada
-        (RF-25). Admite filtros opcionales por rango de fechas.
+      summary: Resumen de comprobantes para el panel (RF-25)
+      security:
+        - BearerAuth: []
+        - ApiKeyAuth: []
       parameters:
         - name: from_date
           in: query
           schema:
-            type: string
-            format: date
-          example: "2026-12-01"
+            $ref: "#/components/schemas/SriDate"
         - name: to_date
           in: query
           schema:
-            type: string
-            format: date
-          example: "2026-12-31"
+            $ref: "#/components/schemas/SriDate"
       responses:
         "200":
           description: Resumen agregado.
@@ -1892,12 +1984,13 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
-
   /documents/{id}:
     get:
       tags: [Documents]
       summary: Consultar detalle de comprobante
-      description: Obtiene el estado, clave de acceso, mensajes del SRI y metadatos de un comprobante.
+      security:
+        - BearerAuth: []
+        - ApiKeyAuth: []
       parameters:
         - $ref: "#/components/parameters/DocumentIdParam"
       responses:
@@ -1913,21 +2006,22 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
-
   /documents/{id}/refresh-status:
     post:
       tags: [Documents]
       summary: Consultar o reintentar estado ante el SRI
       description: |
-        Reintenta el envío si el comprobante quedó pendiente por falla de comunicación o
-        consulta/actualiza el estado de autorización ante el SRI sin duplicar secuenciales ni
-        clave de acceso. En estados finales (`authorized`, `unauthorized`, `rejected_reception`)
-        devuelve el estado actual sin reenviar.
+        Consulta el estado de autorización ante el SRI o reintenta el envío si quedó pendiente.
+        No duplica secuencial ni clave de acceso. En estados finales devuelve el estado actual
+        sin reenviar.
+      security:
+        - BearerAuth: []
+        - ApiKeyAuth: []
       parameters:
         - $ref: "#/components/parameters/DocumentIdParam"
       responses:
         "200":
-          description: Estado actualizado del comprobante.
+          description: Estado actualizado.
           content:
             application/json:
               schema:
@@ -1938,45 +2032,41 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
-
   /documents/{id}/xml:
     get:
       tags: [Documents]
       summary: Descargar XML del comprobante
-      description: |
-        Descarga el XML autorizado si existe; en su defecto, el último XML firmado disponible.
-        La respuesta es el archivo XML; los metadatos del comprobante se consultan en
-        `GET /documents/{id}`.
+      description: XML autorizado si existe; en su defecto, el último XML firmado disponible.
+      security:
+        - BearerAuth: []
+        - ApiKeyAuth: []
       parameters:
         - $ref: "#/components/parameters/DocumentIdParam"
       responses:
         "200":
-          description: Archivo XML del comprobante.
+          description: Archivo XML.
           content:
             application/xml:
               schema:
                 type: string
-                example: "<comprobante><!-- XML ilustrativo de referencia --></comprobante>"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
-
   /documents/{id}/ride:
     get:
       tags: [Documents]
       summary: Descargar RIDE en PDF
-      description: |
-        Descarga la representación impresa (RIDE) en formato PDF. Si el comprobante está
-        autorizado, el RIDE muestra los datos de autorización del SRI; si no lo está, muestra
-        los datos disponibles y la indicación de que aún no existe autorización.
+      security:
+        - BearerAuth: []
+        - ApiKeyAuth: []
       parameters:
         - $ref: "#/components/parameters/DocumentIdParam"
       responses:
         "200":
-          description: Archivo PDF del RIDE.
+          description: Archivo PDF.
           content:
             application/pdf:
               schema:
@@ -1988,15 +2078,17 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
-
   /documents/{id}/resend-email:
     post:
       tags: [Documents]
-      summary: Reenviar comprobante por correo electrónico
+      summary: Reenviar comprobante por correo
       description: |
-        Reenvía el XML autorizado y el RIDE al correo registrado del receptor.
-        Solo aplica a comprobantes autorizados y con correo del receptor registrado; un error
-        de envío de correo no altera el estado tributario del comprobante.
+        Reenvía el XML autorizado y el RIDE al correo registrado del receptor. Solo aplica a
+        comprobantes autorizados y con correo registrado. Un fallo de correo no altera el estado
+        tributario.
+      security:
+        - BearerAuth: []
+        - ApiKeyAuth: []
       parameters:
         - $ref: "#/components/parameters/DocumentIdParam"
       responses:
@@ -2010,13 +2102,11 @@ paths:
                   document_id:
                     type: string
                     format: uuid
-                    example: "8c7a3f51-9b2d-4c1e-a510-22e4d910b701"
                   email_status:
                     $ref: "#/components/schemas/EmailStatus"
                   sent_at:
                     type: string
                     format: date-time
-                    example: "2026-12-16T14:50:00-05:00"
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
